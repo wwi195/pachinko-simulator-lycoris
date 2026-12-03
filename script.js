@@ -223,7 +223,17 @@ function handleLtSpin10() {
   setState('lt_idle');
 }
 
+function handleLtFast() {
+  runFastSkip({
+    remaining: () => game.lt.stRemaining,
+    stMax: LT_ST_COUNT,
+    spin: () => runLtSpin({ silent: true }),
+    toIdle: () => setState('lt_idle'),
+  });
+}
+
 function handleLtSkip() {
+  if (fastSkipping) return;
   for (;;) {
     if (runLtSpin({ silent: true })) return;
     if (game.lt.stRemaining <= 10) {
@@ -505,9 +515,10 @@ function buildScreen(state) {
       return `<div class="screen">
         <p class="chain-label">${game.lt.totalHits + 1}連チャン中</p>
         <p class="rush-sub">獲得出玉 <span>${game.lt.actualBalls.toLocaleString()}</span> 球</p>
-        <p class="rush-sub">ST残り <span>${game.lt.stRemaining}</span> 回</p>
-        <div class="rush-spin-btns">
+        <p class="rush-sub">ST残り <span id="st-remaining-num">${game.lt.stRemaining}</span> 回</p>
+        <div class="rush-spin-btns grid4">
           <button class="btn-rush-spin" onclick="handleLtSpin()">1回転</button>
+          <button class="btn-rush-spin skip" ${skipDisabled ? 'disabled' : 'onclick="handleLtFast()"'}>高速消化</button>
           <button class="btn-rush-spin" onclick="handleLtSpin10()">10回転</button>
           <button class="btn-rush-spin skip" ${skipDisabled ? 'disabled' : 'onclick="handleLtSkip()"'}>スキップ</button>
         </div>
@@ -706,3 +717,34 @@ function renderLog() {
 }
 
 render();
+
+// ---- 高速消化：1回ずつ自動で高速消化（STの最初から残り10回までがちょうど3秒の速さ）----
+// 残り回数は1回ずつ減っていく見た目。途中で当たれば当たり画面へ
+const FAST_SKIP_STOP_AT = 10;
+const FAST_SKIP_FULL_MS = 3000;
+let fastSkipping = false;
+// o = { remaining: () => 残り回数, stMax: ST回数, spin: () => 画面が変わったら true, toIdle: () => void,
+//       stopAt: 止める残り回数（null なら止めない。既定 10）, spinMs: 1回あたりのミリ秒（省略時は stMax から計算） }
+function runFastSkip(o) {
+  const stopAt = o.stopAt === undefined ? FAST_SKIP_STOP_AT : o.stopAt;
+  if (fastSkipping || (stopAt !== null && o.remaining() <= stopAt)) return;
+  fastSkipping = true;
+  const spinMs = o.spinMs || FAST_SKIP_FULL_MS / (o.stMax - (stopAt || 0));
+  const screen = document.querySelector('#main-screen .screen');
+  if (screen) screen.classList.add('fast-skipping');
+  document.querySelectorAll('#main-screen button').forEach((b) => { b.disabled = true; });
+  const numEl = document.getElementById('st-remaining-num');
+  const start = performance.now();
+  let done = 0;
+  const tick = (now) => {
+    const due = Math.floor((now - start) / spinMs) + 1;
+    while (done < due) {
+      done++;
+      if (o.spin()) { fastSkipping = false; return; }
+      if (numEl) numEl.textContent = o.remaining();
+      if (stopAt !== null && o.remaining() <= stopAt) { fastSkipping = false; o.toIdle(); return; }
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
